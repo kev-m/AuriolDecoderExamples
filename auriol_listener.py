@@ -76,7 +76,7 @@ def start_listener(port=4242):
                 payload = data.decode('utf-8').strip('\x00').strip()
                 msg = json.loads(payload)
 
-                is_auriol = msg.get("type") == "Auriol"
+                is_auriol = msg.get("type") in ("Auriol", "TFA")
                 has_sensor = "sensor_id" in msg
                 has_temp = "temperature_c" in msg
                 if is_auriol and has_sensor and has_temp:

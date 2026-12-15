@@ -1,5 +1,5 @@
 /**
- * Project: ESP-01S 433 MHz Auriol Temperature / Temperature + Humidity sensor decoder.
+ * Project: ESP-01S 433 MHz Auriol and TFA temperature / humidity sensor gateway (Rafter433).
  * Version: 1.0
  * Target:  ESP8266 (ESP-01S)
  * * Pinout Allocation:
@@ -13,7 +13,7 @@
 #include <WiFiUdp.h>
 #include <ArduinoOTA.h>
 
-#include <AuriolDecoder.h>
+#include <Rafter433.h>
 
 ////////////////////////////////////////////////////////////
 // CONFIGURATION
@@ -49,20 +49,36 @@ void disableRF()
 
 /////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////
-// Callback invoked when sensor packet is decoded
-void onSensorPacket(uint16_t sensor_id, uint8_t channel, float temperature_c, uint8_t humidity_pct, bool battery_ok)
+// Sensors of different protocols can share an 8-bit ID. TFA sensors are therefore keyed as
+// 0x100 + ID (e.g. 0x15A) in the sensor table, the mappings and the topic names, so they
+// never collide with an Auriol sensor. Auriol IDs are unchanged.
+static inline uint16_t sensorKey(const Rafter433Reading &r)
 {
+    return r.sensor_id | (r.protocol == RAFTER433_PROTOCOL_TFA_30_3249 ? 0x100 : 0);
+}
+
+// Callback invoked when a sensor reading is decoded
+void onReading(const Rafter433Reading &reading)
+{
+    uint16_t sensor_id = sensorKey(reading);
+    uint8_t channel = reading.channel;
+    float temperature_c = reading.temperature_c;
+    uint8_t humidity_pct = reading.humidity_pct;
+    bool battery_ok = reading.battery_ok;
     sendDebug(13);
     char jsonBuffer[1024];
     snprintf(jsonBuffer, sizeof(jsonBuffer),
         "{"
-        "\"type\":\"Auriol\","
+        "\"type\":\"%s\","
+        "\"protocol\":\"%s\","
         "\"sensor_id\":\"%04X\","
         "\"channel\":%u,"
         "\"temperature_c\":%.1f,"
         "\"humidity_pct\":%u,"
         "\"battery\":\"%s\""
         "}",
+        reading.protocol == RAFTER433_PROTOCOL_TFA_30_3249 ? "TFA" : "Auriol",
+        rafter433ProtocolName(reading.protocol),
         sensor_id, 
         (unsigned int)channel, 
         temperature_c, 
@@ -73,9 +89,8 @@ void onSensorPacket(uint16_t sensor_id, uint8_t channel, float temperature_c, ui
     sendUdp(jsonBuffer);
 }
 // Useful for reverse engineering a payload (e.g. finding the real battery bit).
-void onRawFrame(uint8_t profile, uint64_t raw_bits, uint8_t bit_count, uint8_t repeat_count) {
-  const char *profileName = (profile == AURIOL_PROFILE_TYPE1) ? "Type1" :
-                             (profile == AURIOL_PROFILE_TYPE2) ? "Type2" : "Unknown";
+void onRawFrame(uint8_t protocol, uint64_t raw_bits, uint8_t bit_count, uint8_t repeat_count) {
+  const char *profileName = rafter433ProtocolName(protocol);
 
     sendDebug(14);
     char jsonBuffer[1024];
@@ -104,8 +119,8 @@ void setup()
 
     // 2. Attach the Manchester edge processing ISR
     // Initialize decoder
-    auriolDecoderSetup(RF_DATA_PIN, onSensorPacket);
-    auriolDecoderSetDebugCallback(onRawFrame);  
+    rafter433Setup(RF_DATA_PIN, onReading);
+    rafter433SetDebugCallback(onRawFrame);  
 
     // 3. Network initialization
     wifi_enable();
@@ -122,7 +137,7 @@ void loop()
     }
 
     // Process RF data - call regularly in main loop
-    auriolDecoderProcess();
+    rafter433Process();
 
     // Yield execution to protect core ESP8266 Wi-Fi context layers
     yield();

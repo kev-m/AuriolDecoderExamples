@@ -1,5 +1,5 @@
 /**
- * Project: ESP-01S 433 MHz Auriol Temperature / Temperature + Humidity sensor decoder.
+ * Project: ESP-01S 433 MHz Auriol and TFA temperature / humidity sensor gateway (Rafter433).
  * Version: 1.0
  * Target:  ESP8266 (ESP-01S)
  * * Pinout Allocation:
@@ -15,7 +15,7 @@
 #include <PubSubClient.h>
 #include <FS.h>
 
-#include <AuriolDecoder.h>
+#include <Rafter433.h>
 #include "sensor_mappings.h"
 #include "web_server.h"
 
@@ -81,7 +81,8 @@ const char* states[3] = {"Good", "Overdue", "Offline"};
 #define REMOVE_INTERVAL (60 * 60 * 1000)       // 1 hour
 
 typedef struct {
-    uint16_t sensor_id;
+    uint16_t sensor_id; // See sensorKey()
+    uint8_t protocol;   // Rafter433Protocol
     uint8_t channel;
     float temperature_c;
     uint8_t humidity_pct;
@@ -95,10 +96,23 @@ sensor_t sensor_array[MAX_SENSORS];
 uint8_t active_sensor_count = 0;
 /////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////
-// Callback invoked when sensor packet is decoded
-void onSensorPacket(uint16_t sensor_id, uint8_t channel, float temperature_c, uint8_t humidity_pct, bool battery_ok)
+// Sensors of different protocols can share an 8-bit ID. TFA sensors are therefore keyed as
+// 0x100 + ID (e.g. 0x15A) in the sensor table, the mappings and the topic names, so they
+// never collide with an Auriol sensor. Auriol IDs are unchanged.
+static inline uint16_t sensorKey(const Rafter433Reading &r)
+{
+    return r.sensor_id | (r.protocol == RAFTER433_PROTOCOL_TFA_30_3249 ? 0x100 : 0);
+}
+
+// Callback invoked when a sensor reading is decoded
+void onReading(const Rafter433Reading &reading)
 {
     unsigned long now = millis();
+    uint16_t sensor_id = sensorKey(reading);
+    uint8_t channel = reading.channel;
+    float temperature_c = reading.temperature_c;
+    uint8_t humidity_pct = reading.humidity_pct;
+    bool battery_ok = reading.battery_ok;
 
     // Search for existing sensor
     for (uint8_t i = 0; i < active_sensor_count; i++)
@@ -107,6 +121,7 @@ void onSensorPacket(uint16_t sensor_id, uint8_t channel, float temperature_c, ui
         {
             // Update existing sensor
             sensor_array[i].temperature_c = temperature_c;
+            sensor_array[i].protocol = reading.protocol;
             sensor_array[i].humidity_pct = humidity_pct;
             sensor_array[i].battery_ok = battery_ok;
             sensor_array[i].last_update_time = now;
@@ -119,6 +134,7 @@ void onSensorPacket(uint16_t sensor_id, uint8_t channel, float temperature_c, ui
     if (active_sensor_count < MAX_SENSORS)
     {
         sensor_array[active_sensor_count].sensor_id = sensor_id;
+        sensor_array[active_sensor_count].protocol = reading.protocol;
         sensor_array[active_sensor_count].channel = channel;
         sensor_array[active_sensor_count].temperature_c = temperature_c;
         sensor_array[active_sensor_count].humidity_pct = humidity_pct;
@@ -129,9 +145,8 @@ void onSensorPacket(uint16_t sensor_id, uint8_t channel, float temperature_c, ui
     }
 }
 // Useful for reverse engineering a payload (e.g. finding the real battery bit).
-void onRawFrame(uint8_t profile, uint64_t raw_bits, uint8_t bit_count, uint8_t repeat_count) {
-  const char *profileName = (profile == AURIOL_PROFILE_TYPE1) ? "Type1" :
-                             (profile == AURIOL_PROFILE_TYPE2) ? "Type2" : "Unknown";
+void onRawFrame(uint8_t protocol, uint64_t raw_bits, uint8_t bit_count, uint8_t repeat_count) {
+  const char *profileName = rafter433ProtocolName(protocol);
 
     //sendDebug(14);
     char jsonBuffer[1024];
@@ -197,7 +212,8 @@ void publish_topics(void)
             char jsonBuffer[1024];
             snprintf(jsonBuffer, sizeof(jsonBuffer),
                      "{"
-                     "\"type\":\"Auriol\","
+                     "\"type\":\"%s\","
+                     "\"protocol\":\"%s\","
                      "\"sensor_id\":\"%04X\","
                      "\"channel\":%u,"
                      "\"temperature_c\":%.1f,"
@@ -205,6 +221,8 @@ void publish_topics(void)
                      "\"battery\":\"%s\","
                      "\"state\":\"%s\""
                      "}",
+                     sensor->protocol == RAFTER433_PROTOCOL_TFA_30_3249 ? "TFA" : "Auriol",
+                     rafter433ProtocolName(sensor->protocol),
                      sensor->sensor_id,
                      (unsigned int)sensor->channel,
                      corrected_temp,
@@ -260,8 +278,8 @@ void setup()
     memset(sensor_array, 0, sizeof(sensor_array));
 
     // 3. Configure RF Data pin and attach interrupts
-    auriolDecoderSetup(RF_DATA_PIN, onSensorPacket);
-    // auriolDecoderSetDebugCallback(onRawFrame);  
+    rafter433Setup(RF_DATA_PIN, onReading);
+    // rafter433SetDebugCallback(onRawFrame);  
 
     // 4. Initialize LittleFS and sensor mappings
     LittleFS.begin();
@@ -289,7 +307,7 @@ void loop()
     }
 
     // Run the decoder internal state engine on every loop pass
-    auriolDecoderProcess();
+    rafter433Process();
 
     // Handle non-blocking network connection maintenance
     if (!mqttClient.connected())

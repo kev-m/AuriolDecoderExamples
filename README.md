@@ -1,8 +1,8 @@
 # Auriol Examples
 
-This repository contains **3 different implementations** of the [AuriolDecoder](https://github.com/kev-m/AuriolDecoder) library, demonstrating how to use the decoder library in various IoT scenarios.
+This repository contains **3 different implementations** of the [Rafter433](https://github.com/kev-m/Rafter433) library, demonstrating how to use the decoder library in various IoT scenarios.
 
-> **Note:** The decoder protocol implementation details are in the [AuriolDecoder](https://github.com/kev-m/AuriolDecoder) library repository. This repo focuses on example integrations.
+> **Note:** The decoder protocol implementation details are in the [Rafter433](https://github.com/kev-m/Rafter433) library repository (formerly AuriolDecoder). This repo focuses on example integrations.
 
 ## Implementations
 
@@ -18,7 +18,7 @@ The WiFi implementations support Over-the-Air (OTA) updates.
 - **RF Receiver**: 433 MHz RX module
 - **Power**: GPIO3 controls receiver enable
 - **Data**: GPIO2 receives RF signals
-- **Sensors**: Compatible Auriol 433 MHz weather sensors
+- **Sensors**: Compatible Auriol and TFA Dostmann 30.3249.02 433 MHz sensors
 
 ## Quick Start
 
@@ -59,6 +59,11 @@ Publishes to the MQTT broker under the prefix `home/auriol_sensor`:
 - Unmapped sensors: `home/auriol_sensor/ID/<sensor_id>` (4-digit hex, e.g. `home/auriol_sensor/ID/A1B2`), not retained.
 
 Subscribe to `home/auriol_sensor/#` to see everything.
+
+Sensors of different protocols can share an 8-bit ID, so TFA Dostmann sensors are reported with
+`0x100` added to their ID (a TFA sensor with ID `5A` appears as `015A`, and is mapped as `15A`). Auriol
+IDs are unchanged. The JSON payload keeps its existing fields (`"type"` is `"Auriol"` or `"TFA"`) and
+adds a `"protocol"` field.
 
 ```bash
 cd ESP01S/mqtt
